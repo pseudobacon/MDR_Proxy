@@ -5,11 +5,15 @@ import https from 'https'
 import { promisify } from 'util'
 import { existsSync, readdir, readFile } from 'fs'
 import { createInterface } from 'readline'
-import { createHash, createCipheriv, createDecipheriv } from 'crypto'
+import { AESdecipher, AESencipher, DESdecipher, getHash } from './sony-crypto'
 
-const hasKey = existsSync(`${__dirname}/security/mdrproxy-key.pem`)
-const hasCert = existsSync(`${__dirname}/security/mdrproxy-cert.pem`)
-if (!hasKey || !hasCert) throw '未找到证书文件'
+function requireCerts(): void {
+  if (!existsSync(`${__dirname}/security/mdrproxy-key.pem`) || !existsSync(`${__dirname}/security/mdrproxy-cert.pem`)) {
+    console.error('未找到证书文件: security/mdrproxy-key.pem / security/mdrproxy-cert.pem')
+    console.error('Missing certificate files; generate them with security/mdrproxy.sh or openssl (see security/README.md).')
+    process.exit(1)
+  }
+}
 
 const FSreadFile = promisify(readFile)
 const FSreaddir = promisify(readdir)
@@ -61,13 +65,14 @@ const disclaimerXML = Buffer.from(`<?xml version="1.0" encoding="UTF-8"?>
     </Notice>
 </NoticeFile>`)
 
-start()
+if (require.main === module) start()
 
 /**
  * 也可以使用匿名函数
  * You can also use anonymous functions
  */
 async function start() {
+  requireCerts()
   const select0 = await choose0()
   switch (select0) {
     case '1':
@@ -104,15 +109,31 @@ async function start() {
  * @returns {Promise<string>}
  */
 function choose(): Promise<string> {
-  return new Promise(resolve => {
+  return new Promise((resolve, reject) => {
     const rl = createInterface({
       input: process.stdin,
       output: process.stdout
     })
+    let settled = false
     rl.prompt()
     rl.once('line', line => {
+      settled = true
       rl.close()
       resolve(line)
+    })
+    // Piped input (echo 1 | node mdrproxy.js) is fine; only EOF/close before
+    // a line is an error, otherwise the promise would hang forever.
+    rl.on('close', () => {
+      if (!settled) {
+        console.error('stdin closed before a selection was entered')
+        process.exit(1)
+      }
+    })
+    rl.on('error', err => {
+      if (!settled) {
+        settled = true
+        reject(err)
+      }
     })
   })
 }
@@ -147,6 +168,10 @@ async function choose02(): Promise<string> {
 }
 async function choose03(): Promise<Buffer> {
   const files = await FSreaddir(`${__dirname}/custom/`)
+  if (files.length === 0) {
+    console.error('custom/ 中没有固件, no firmware in custom/')
+    process.exit(1)
+  }
   console.log('请选择固件, Please select firmware:')
   files.forEach((name, id) => console.log(`${id + 1}. ${name}`))
   const select = await choose()
@@ -253,7 +278,7 @@ async function startProxy(mode: string, fw?: Buffer) {
     })
     .listen(0, 'localhost')
 
-  http.createServer()
+  const proxyServer = http.createServer()
     .on('connect', (cReq: http.IncomingMessage, cSock: net.Socket, head: Buffer) => {
       const u = new URL('http://' + cReq.url)
       let port: number
@@ -275,6 +300,35 @@ async function startProxy(mode: string, fw?: Buffer) {
       cSock.on('error', () => pSock.end())
     })
     .listen(8848, '0.0.0.0', () => { console.log('已启动代理服务, 端口: 8848') })
+
+  // Track sockets so SIGINT/SIGTERM can terminate promptly even with open
+  // keep-alive / CONNECT tunnels (server.close() alone can hang).
+  const sockets = new Set<net.Socket>()
+  const track = (sock: net.Socket) => {
+    sockets.add(sock)
+    sock.on('close', () => sockets.delete(sock))
+  }
+  fakeServer.on('connection', track)
+  proxyServer.on('connection', track)
+  fakeServer.on('error', err => { console.error('fake server error', err); process.exit(1) })
+  proxyServer.on('error', err => { console.error('proxy server error', err); process.exit(1) })
+
+  let shuttingDown = false
+  const shutdown = (signal: string) => {
+    if (shuttingDown) return
+    shuttingDown = true
+    console.log(`收到 ${signal}, 关闭代理服务...`)
+    for (const sock of sockets) sock.destroy()
+    fakeServer.closeAllConnections?.()
+    proxyServer.closeAllConnections?.()
+    let pending = 2
+    const done = () => { if (--pending === 0) process.exit(0) }
+    fakeServer.close(done)
+    proxyServer.close(done)
+    setTimeout(() => process.exit(0), 5000).unref()
+  }
+  process.once('SIGINT', () => shutdown('SIGINT'))
+  process.once('SIGTERM', () => shutdown('SIGTERM'))
 }
 /**
  * 解密 info.xml
@@ -364,16 +418,10 @@ function decryptedXML(categoryID: string, serviceID: string): Promise<string | u
               // xml数据
               // xml data
               const cryptedData = data.slice(headerLength + 2)
-              let keyBuffer: Buffer
               let decryptedData = ''
               if (enc === 'none') decryptedData = cryptedData.toString()
-              else {
-                if (enc === 'des-ede3') keyBuffer = Buffer.alloc(24)
-                else keyBuffer = Buffer.from([79, -94, 121, -103, -1, -48, -117, 31, -28, -46, 96, -43, 123, 109, 60, 23])
-                const decipher = createDecipheriv(enc, keyBuffer, '')
-                decipher.setAutoPadding(false)
-                decryptedData = Buffer.concat([decipher.update(cryptedData), decipher.final()]).toString()
-              }
+              else if (enc === 'des-ede3') decryptedData = DESdecipher(cryptedData)
+              else decryptedData = AESdecipher(cryptedData)
               // 数据校验
               // Data verification
               if (has !== 'none') {
@@ -406,7 +454,7 @@ function decryptedXML(categoryID: string, serviceID: string): Promise<string | u
  * @param {string} decryptedData
  * @returns {Promise<Buffer>}
  */
-function encryptedXML(categoryID: string, serviceID: string, decryptedData: string): Promise<Buffer> {
+export function encryptedXML(categoryID: string, serviceID: string, decryptedData: string): Promise<Buffer> {
   return new Promise(resolve => {
     // 去除原有填充
     // Remove original padding
@@ -424,22 +472,8 @@ daid:HAS0003
 digest:${hash}
 
 `)
-    const keyBuffer = Buffer.from([79, -94, 121, -103, -1, -48, -117, 31, -28, -46, 96, -43, 123, 109, 60, 23])
-    const encipher = createCipheriv('aes-128-ecb', keyBuffer, '')
-    encipher.setAutoPadding(false)
-    const bodyBuffer = Buffer.concat([encipher.update(WTFXMLBuffer), encipher.final()])
+    const bodyBuffer = AESencipher(WTFXMLBuffer)
     const encryptedData = Buffer.concat([headerBuffer, bodyBuffer])
     resolve(encryptedData)
   })
-}
-/**
- * 计算 hash
- * Calculate hash
- *
- * @param {string} algorithm
- * @param {(string | Buffer)} data
- * @returns {string}
- */
-function getHash(algorithm: string, data: string | Buffer): string {
-  return createHash(algorithm).update(data).digest('hex')
 }

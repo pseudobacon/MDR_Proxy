@@ -21,7 +21,8 @@ soundconnect_version=""
 if [ ! -f "SoundConnect.apk" ];then
   soundconnect_url=$(curl -H "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/155.0.0.0 Safari/537.36 Edg/155.0.0.0" https://www.sonystyle.com.cn/minisite/cross/appcenter/pa/sound_connect/index.html | sed "s/\"/\n/g" | grep "/minisite/cross/app/download/")
   soundconnect_version=$(echo $soundconnect_url | awk -Ft_v '{ print $NF }' | sed "s/.apk//")
-  wget $soundconnect_url -O SoundConnect.apk
+  [ -n "$soundconnect_url" ] || { echo "failed to find SoundConnect download URL"; exit 1; }
+  wget "$soundconnect_url" -O SoundConnect.apk
 fi
 # 未从下载链接取得版本时, 从 apk 本身读取
 # read the version from the apk when it is not derived from the download url
@@ -48,7 +49,7 @@ if ! grep -q 'android:networkSecurityConfig="@xml/network_security_config"' "$PR
   echo "failed to modify AndroidManifest.xml"
   exit 1
 fi
-RES=$(ls -d "$PROJ"/resources/*/res 2>/dev/null | head -1)
+RES=$(ls -d "$PROJ"/resources/*/res 2>/dev/null | sort | head -1)
 RAW="$PROJ/root/res/raw"
 if [ -z "$RES" ] || [ ! -d "$RES/values" ] || [ ! -d "$RAW" ]; then
   echo "解包目录结构异常"

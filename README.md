@@ -27,6 +27,18 @@ The following are some links, if you want to add or remove your content from the
 [什么值得买](https://post.smzdm.com/p/a997pdz5/)<br />
 [reddit](https://www.reddit.com/r/sony/comments/dpsmsq/wh1000xm3_custom_firmware_flash_mdr_proxy/)<br />
 
+## Linux
+
+Linux is supported as the proxy host (the phone still uses Android/iOS SoundConnect). See [LINUX.md](LINUX.md) for the decision record, targets (glibc `x86_64`/`arm64`, Node >= 20), and prerequisites.
+
+```sh
+npm ci && npm run build
+# generate certs first: security/mdrproxy.sh (see security/README.md)
+./run.sh   # CWD-independent; prefers a bundled ./node, else system Node >= 20
+```
+
+Release archives `MDR_Proxy-linux-{x64,arm64}.tar.gz` contain a bundled Node LTS and `run.sh`. `npm test` runs the offline test suite (no Sony network).
+
 ## 附录 Appendix
 
 | Model                 | categoryID | serviceID             | HTTPS |

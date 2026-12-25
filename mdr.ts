@@ -1,8 +1,9 @@
 import fs from 'fs'
+import path from 'path'
 import zlib from 'zlib'
 import http from 'http'
 import https from 'https'
-import crypto from 'crypto'
+import { AESdecipher, DESdecipher, gethash } from './sony-crypto'
 
 const categoryID = process.argv[2] || 'HP001'
 const serviceID = process.argv[3] || 'MDRID285300'
@@ -87,10 +88,7 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
         }
         else {
           if (enc === 'des-ede3') {
-            const keyBuffer = Buffer.alloc(24)
-            const decipher = crypto.createDecipheriv(enc, keyBuffer, '')
-            decipher.setAutoPadding(false)
-            decryptedData = Buffer.concat([decipher.update(cryptedData), decipher.final()]).toString()
+            decryptedData = DESdecipher(cryptedData)
           }
           else {
             decryptedData = AESdecipher(cryptedData)
@@ -112,7 +110,7 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
         }
         // 写入数据
         // Write data
-        fs.writeFile(`./${categoryID}_${serviceID}.xml`, decryptedData, error => {
+        fs.writeFile(path.join(__dirname, `${categoryID}_${serviceID}.xml`), decryptedData, error => {
           if (error !== null) {
             console.error('数据写入错误', error)
           }
@@ -125,20 +123,3 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
   .on('error', e => {
     console.error('请求错误', e)
   })
-
-function AESdecipher(cryptedData: Buffer, GM = false): string {
-  let keyBuffer: Buffer
-  if (GM) {
-    keyBuffer = Buffer.from('73e84a54d05837a8acdc5d9e2d652b97', 'hex')
-  }
-  else {
-    keyBuffer = Buffer.from('4fa27999ffd08b1fe4d260d57b6d3c17', 'hex')
-  }
-  const decipher = crypto.createDecipheriv('aes-128-ecb', keyBuffer, '')
-  decipher.setAutoPadding(false)
-  return Buffer.concat([decipher.update(cryptedData), decipher.final()]).toString()
-}
-
-function gethash(algorithm: string, data: Buffer | string): string {
-  return crypto.createHash(algorithm).update(data).digest('hex')
-}

@@ -29,3 +29,5 @@ apk反编译所需工具<br />
 Tools required for apk decompilation<br />
 >[uber-apk-signer.jar](https://github.com/patrickfav/uber-apk-signer) <br />
 >[APKEditor.jar](https://github.com/REAndroid/APKEditor)
+
+Linux prerequisites for `mdrproxy.sh` (Debian/Ubuntu: `sudo apt install curl jq wget openssl zip default-jdk`; Fedora: `curl jq wget openssl zip java-17-openjdk`; Arch: `curl jq wget openssl zip jdk-openjdk`). The script uses GNU `sed -i` and requires `bash`. CI runs it as `bash mdrproxy.sh` on `ubuntu-latest`.

@@ -112,7 +112,7 @@ jobs:
       - uses: actions/setup-node@v4
         if: steps.mode.outputs.create == 'true'
         with:
-          node-version: '20'
+          node-version: '22'
           cache: 'npm'
 
       - name: Build MDR_Proxy.zip
@@ -120,15 +120,19 @@ jobs:
         if: steps.mode.outputs.create == 'true'
         continue-on-error: true
         run: |
-          npm install
+          npm ci
           npm run build
-          node_ver=$(curl -s https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false)][0].version')
+          # Only bundle Node majors covered by ci.yml (20/22/24/26), so a
+          # new LTS major never ships untested; picks the newest of those.
+          # (jq emits the literal string "null" when nothing matches.)
+          node_ver=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false and (.version | startswith("v20.") or startswith("v22.") or startswith("v24.") or startswith("v26.")))][0].version')
+          [ -n "$node_ver" ] && [ "$node_ver" != "null" ] || { echo "no CI-tested Node LTS found"; exit 1; }
           echo "node LTS: ${node_ver}"
-          curl -sLO "https://nodejs.org/dist/${node_ver}/node-${node_ver}-win-x64.zip"
+          curl -fsSLO "https://nodejs.org/dist/${node_ver}/node-${node_ver}-win-x64.zip"
           unzip -o -j "node-${node_ver}-win-x64.zip" "node-${node_ver}-win-x64/node.exe"
           rm -f "node-${node_ver}-win-x64.zip"
           printf 'node.exe mdrproxy.js\npause' > run.cmd
-          zip -rq MDR_Proxy.zip custom LICENSE mdr.js mdrdownload.js mdrdownload.json mdrproxy.js node.exe README.md run.cmd security/README.md security/info.update.sony.net.conf security/mdrproxy.sh security/network_security_config.xml
+          zip -rq MDR_Proxy.zip custom LICENSE mdr.js mdrdownload.js mdrdownload.json mdrproxy.js sony-crypto.js node.exe README.md run.cmd security/README.md security/info.update.sony.net.conf security/mdrproxy.sh security/network_security_config.xml
           if unzip -l MDR_Proxy.zip | grep -q '\.pem'; then
             echo "MDR_Proxy.zip 里不应包含 pem"
             exit 1
@@ -143,3 +147,49 @@ jobs:
           if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx MDR_Proxy.zip; then
             gh release upload "$tag" MDR_Proxy.zip
           fi
+
+      # Linux equivalents: glibc tarballs with bundled Node LTS + run.sh
+      # (built on x86_64 runner; arm64 archive is packaged, not executed here)
+      - name: Build MDR_Proxy-linux tarballs
+        id: tools-linux
+        if: steps.mode.outputs.create == 'true'
+        continue-on-error: true
+        run: |
+          npm ci
+          npm run build
+          # Same CI-tested-major constraint as the Windows zip above.
+          node_ver=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false and (.version | startswith("v20.") or startswith("v22.") or startswith("v24.") or startswith("v26.")))][0].version')
+          [ -n "$node_ver" ] && [ "$node_ver" != "null" ] || { echo "no CI-tested Node LTS found"; exit 1; }
+          echo "node LTS: ${node_ver}"
+          for arch in x64 arm64; do
+            stage="dist-linux-${arch}"
+            rm -rf "$stage"
+            mkdir -p "$stage/security"
+            cp -r custom LICENSE mdr.js mdrdownload.js mdrdownload.json mdrproxy.js sony-crypto.js README.md LINUX.md run.sh "$stage/"
+            cp security/README.md security/info.update.sony.net.conf security/mdrproxy.sh security/network_security_config.xml "$stage/security/"
+            curl -fsSLO "https://nodejs.org/dist/${node_ver}/node-${node_ver}-linux-${arch}.tar.xz"
+            # Node >= 26 ships bin/node; older LTS shipped ./node. Handle both.
+            mkdir -p "$stage/.node-tmp"
+            tar -xJf "node-${node_ver}-linux-${arch}.tar.xz" -C "$stage/.node-tmp" --strip-components=1
+            if [ -x "$stage/.node-tmp/bin/node" ]; then mv "$stage/.node-tmp/bin/node" "$stage/node"; elif [ -x "$stage/.node-tmp/node" ]; then mv "$stage/.node-tmp/node" "$stage/node"; else echo "node binary not found in archive"; exit 1; fi
+            rm -rf "$stage/.node-tmp" "node-${node_ver}-linux-${arch}.tar.xz"
+            chmod 0755 "$stage/node" "$stage/run.sh" "$stage/security/mdrproxy.sh"
+            tar -czf "MDR_Proxy-linux-${arch}.tar.gz" -C "$stage" .
+            if tar -tzf "MDR_Proxy-linux-${arch}.tar.gz" | grep -q '\.pem'; then
+              echo "MDR_Proxy-linux-${arch}.tar.gz 里不应包含 pem"
+              exit 1
+            fi
+            tar -tvzf "MDR_Proxy-linux-${arch}.tar.gz" | grep -qE '^-rwx.* ./run\.sh$' || { echo "run.sh not executable in tarball"; exit 1; }
+          done
+
+      - name: Upload MDR_Proxy-linux tarballs
+        if: steps.mode.outputs.create == 'true' && steps.tools-linux.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ steps.mode.outputs.tag }}"
+          for asset in MDR_Proxy-linux-x64.tar.gz MDR_Proxy-linux-arm64.tar.gz; do
+            if ! gh release view "$tag" --json assets --jq '.assets[].name' | grep -qx "$asset"; then
+              gh release upload "$tag" "$asset"
+            fi
+          done

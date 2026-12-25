@@ -1,7 +1,10 @@
 {
   "name": "mdrproxy",
   "version": "0.1.0",
-  "main": "index.js",
+  "main": "mdrproxy.js",
+  "engines": {
+    "node": ">=20"
+  },
   "devDependencies": {
     "@types/node": "22.13.10",
     "typescript": "5.8.2"
@@ -9,7 +12,8 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "start": "node mdrproxy.js",
-    "download": "node mdrdownload.js"
+    "download": "node mdrdownload.js",
+    "test": "npm run build && node --test test/mdrdownload-cwd.test.js test/mdrproxy-encrypted.test.js test/sony-crypto.test.js"
   },
   "author": "lzghzr",
   "license": "MIT",

@@ -1,18 +1,23 @@
 import fs from 'fs'
+import path from 'path'
 import zlib from 'zlib'
 import http from 'http'
 import https from 'https'
 import crypto from 'crypto'
+import { AESdecipher, DESdecipher, gethash } from './sony-crypto'
 
-if (!fs.existsSync('./mdrdownload.json')) {
-  fs.writeFileSync('./mdrdownload.json', '{"data":{},"lastID":2853}')
+// State lives next to the compiled script, not in the caller's CWD, so the
+// tool works from run scripts, systemd, and other directories on Linux.
+const statePath = path.join(__dirname, 'mdrdownload.json')
+const firmwareDir = path.join(__dirname, 'firmware')
+
+if (!fs.existsSync(statePath)) {
+  writeFileAtomic(statePath, '{"data":{},"lastID":2853}')
 }
 
-if (!fs.existsSync('./firmware/')) {
-  fs.mkdirSync('./firmware/')
-}
+fs.mkdirSync(firmwareDir, { recursive: true })
 
-const options: Options = JSON.parse(fs.readFileSync('./mdrdownload.json').toString())
+const options: Options = JSON.parse(fs.readFileSync(statePath).toString())
 options.data ??= {}
 options.scanMax = Math.max(options.scanMax ?? options.lastID, options.lastID)
 const initialKnownIDCount = Object.keys(options.data).length
@@ -108,7 +113,23 @@ function getCategory(serviceID: number): string {
  *
  */
 function saveOptions() {
-  fs.writeFileSync('./mdrdownload.json', JSON.stringify(options, undefined, 2))
+  writeFileAtomic(statePath, JSON.stringify(options, undefined, 2))
+}
+
+/**
+ * Write via a temp file in the same directory, then rename, so a kill or
+ * SIGTERM mid-write cannot leave a truncated mdrdownload.json / firmware file.
+ */
+function writeFileAtomic(filePath: string, data: string | Buffer): void {
+  fs.mkdirSync(path.dirname(filePath), { recursive: true })
+  const tmpPath = path.join(path.dirname(filePath), `.${path.basename(filePath)}.${process.pid}.${Date.now()}.tmp`)
+  try {
+    fs.writeFileSync(tmpPath, data)
+    fs.renameSync(tmpPath, filePath)
+  } catch (error) {
+    try { fs.rmSync(tmpPath, { force: true }) } catch { /* best effort */ }
+    throw error
+  }
 }
 /**
  * 初始化请求统计
@@ -383,49 +404,7 @@ async function getInfo(category: string, serviceID: string) {
     await getFirmware(decryptedData, category, service, serviceID)
   }
 }
-/**
- * DESdecipher
- *
- * @param {Buffer} cryptedData
- * @returns {string}
- */
-function DESdecipher(cryptedData: Buffer): string {
-  const keyBuffer = Buffer.alloc(24)
-  const decipher = crypto.createDecipheriv('des-ede3', keyBuffer, '')
-  decipher.setAutoPadding(false)
-  return Buffer.concat([decipher.update(cryptedData), decipher.final()]).toString()
-}
-/**
- * AESdecipher
- *
- * @param {Buffer} cryptedData
- * @param {boolean} [GM=false]
- * @returns {string}
- */
-function AESdecipher(cryptedData: Buffer, GM = false): string {
-  let keyBuffer: Buffer
-  // 似乎是PC上用的, 不知道为什么出现在这里
-  // It seems to be used on PC, don't know why it appears here
-  if (GM) {
-    keyBuffer = Buffer.from('73e84a54d05837a8acdc5d9e2d652b97', 'hex')
-  }
-  else {
-    keyBuffer = Buffer.from('4fa27999ffd08b1fe4d260d57b6d3c17', 'hex')
-  }
-  const decipher = crypto.createDecipheriv('aes-128-ecb', keyBuffer, '')
-  decipher.setAutoPadding(false)
-  return Buffer.concat([decipher.update(cryptedData), decipher.final()]).toString()
-}
-/**
- * gethash
- *
- * @param {string} algorithm
- * @param {(Buffer | string)} data
- * @returns {string}
- */
-function gethash(algorithm: string, data: Buffer | string): string {
-  return crypto.createHash(algorithm).update(data).digest('hex')
-}
+
 /**
  * isXML
  *
@@ -480,10 +459,7 @@ async function getFirmware(infoData: string, category: string, service: string, 
       for (const service2 in options.data[serviceID]?.services) {
         if (options.data[serviceID].services[service2].includes(mac)) {
           console.error(`与 ${service2} 相同, Same as ${service2}`, service, mac)
-          if (!fs.existsSync(`./firmware/${serviceID}/${service}`)) {
-            fs.mkdirSync(`./firmware/${serviceID}/${service}`)
-          }
-          fs.writeFileSync(`./firmware/${serviceID}/${service}/${fileName}.sameas${service2}.${mac}.${extName}`, fileName)
+          writeFileAtomic(path.join(firmwareDir, serviceID, service, `${fileName}.sameas${service2}.${mac}.${extName}`), fileName)
           if (options.data[serviceID].services[service] === undefined) {
             options.data[serviceID].services[service] = [mac]
           }
@@ -513,13 +489,7 @@ async function getFirmware(infoData: string, category: string, service: string, 
       console.error('固件SHA1错误, Firmware SHA1 error', service, mac)
       continue
     }
-    if (!fs.existsSync(`./firmware/${serviceID}/`)) {
-      fs.mkdirSync(`./firmware/${serviceID}/`)
-    }
-    if (!fs.existsSync(`./firmware/${serviceID}/${service}`)) {
-      fs.mkdirSync(`./firmware/${serviceID}/${service}`)
-    }
-    fs.writeFileSync(`./firmware/${serviceID}/${service}/${fileName}.${mac}.${extName}`, fw)
+    writeFileAtomic(path.join(firmwareDir, serviceID, service, `${fileName}.${mac}.${extName}`), fw)
     if (options.data[serviceID] === undefined) {
       const lastID = parseInt(serviceID)
       if (lastID > options.lastID) {

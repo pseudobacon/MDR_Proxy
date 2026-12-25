@@ -42,6 +42,7 @@ custom/*.bin
 temp
 apk
 *.js
+!test/*.test.js
 *.xml
 security/Headphones
 security/*.apk
