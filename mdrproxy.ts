@@ -163,23 +163,24 @@ async function selectMode(): Promise<Selection> {
   const lines = rl[Symbol.asyncIterator]()
   try {
     const language = await chooseLanguage(lines)
-    const select0 = await choose0(lines, language)
-    switch (select0) {
-      case '1':
-        return { language, mode: '1' }
-      case '2': {
-        const select02 = await choose02(lines, language)
-        return { language, mode: `2${select02}` }
-      }
-      case '3': {
-        const fw = await choose03(lines, language)
-        return { language, mode: '3', fw }
+    while (true) {
+      const select0 = await choose0(lines, language)
+      switch (select0) {
+        case '1':
+          return { language, mode: '1' }
+        case '2': {
+          const select02 = await choose02(lines, language)
+          return { language, mode: `2${select02}` }
+        }
+        case '3': {
+          const fw = await choose03(lines, language)
+          return { language, mode: '3', fw }
+        }
       }
     }
   } finally {
     rl.close()
   }
-  throw new Error('Invalid menu selection')
 }
 /**
  * 简单的cli交互
