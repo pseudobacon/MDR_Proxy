@@ -33,7 +33,7 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
       .on('end', () => {
         const data = Buffer.concat(rawData)
         if (res.statusCode !== 200) {
-          return console.error('服务器错误', res.statusCode, data.toString())
+          return console.error('服务器错误, Server error', res.statusCode, data.toString())
         }
         // 分割数据
         // Split data
@@ -45,7 +45,7 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
         // Parse header
         const headerSplit = header.match(/eaid:(?<eaid>.*)\ndaid:(?<daid>.*)\ndigest:(?<digest>.*)/)
         if (headerSplit === null) {
-          return console.error('数据头错误', header)
+          return console.error('数据头错误, Data header error', header)
         }
         const { eaid, daid, digest } = <{ [key: string]: string }>headerSplit.groups
         let enc = ''
@@ -77,7 +77,7 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
             break
         }
         if (enc === '' || has === '') {
-          return console.error('加密信息错误', header)
+          return console.error('加密信息错误, Encryption information error', header)
         }
         // xml数据
         // xml data
@@ -104,7 +104,7 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
             const dataHashGM = gethash(has, decryptedData)
             const hashGM = gethash(has, dataHashGM + serviceID + categoryID)
             if (hashGM !== digest) {
-              return console.error('数据校验错误', header)
+              return console.error('数据校验错误, Data validation error', header)
             }
           }
         }
@@ -112,14 +112,14 @@ https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml
         // Write data
         fs.writeFile(path.join(__dirname, `${categoryID}_${serviceID}.xml`), decryptedData, error => {
           if (error !== null) {
-            console.error('数据写入错误', error)
+            console.error('数据写入错误, Data write error', error)
           }
         })
       })
       .on('error', e => {
-        console.error('数据接收错误', e)
+        console.error('数据接收错误, Data receive error', e)
       })
   })
   .on('error', e => {
-    console.error('请求错误', e)
+    console.error('请求错误, Request error', e)
   })

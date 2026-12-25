@@ -194,7 +194,7 @@ async function startProxy(mode: string, fw?: Buffer) {
   const fakeServer = https.createServer(ssl)
     .on('request', async (cReq: http.IncomingMessage, cRes: http.ServerResponse) => {
       const u = new URL(`https://info.update.sony.net${cReq.url}`)
-      console.log('已捕获到', cReq.url)
+      console.log('已捕获到, Captured', cReq.url)
       // 拦截 info.xml
       // Intercept info.xml
       if (u.pathname.endsWith('info.xml')) {
@@ -299,7 +299,7 @@ async function startProxy(mode: string, fw?: Buffer) {
       }).on('error', () => cSock.end())
       cSock.on('error', () => pSock.end())
     })
-    .listen(8848, '0.0.0.0', () => { console.log('已启动代理服务, 端口: 8848') })
+    .listen(8848, '0.0.0.0', () => { console.log('已启动代理服务, 端口: 8848, Proxy service started, port: 8848') })
 
   // Track sockets so SIGINT/SIGTERM can terminate promptly even with open
   // keep-alive / CONNECT tunnels (server.close() alone can hang).
@@ -317,7 +317,7 @@ async function startProxy(mode: string, fw?: Buffer) {
   const shutdown = (signal: string) => {
     if (shuttingDown) return
     shuttingDown = true
-    console.log(`收到 ${signal}, 关闭代理服务...`)
+    console.log(`收到 ${signal}, 关闭代理服务..., Received ${signal}, shutting down proxy service...`)
     for (const sock of sockets) sock.destroy()
     fakeServer.closeAllConnections?.()
     proxyServer.closeAllConnections?.()
@@ -436,11 +436,11 @@ function decryptedXML(categoryID: string, serviceID: string): Promise<string | u
             }
           })
           .on('error', e => {
-            console.error('数据接收错误', e)
+            console.error('数据接收错误, Data receive error', e)
             resolve(undefined)
           })
       }).on('error', e => {
-        console.error('请求错误', e)
+        console.error('请求错误, Request error', e)
         resolve(undefined)
       })
   })

@@ -38,7 +38,7 @@ jobs:
           if [ -n "$version" ] && [ "${{ inputs.force }}" != "true" ]; then
             tag="SoundConnect_${version%%.*}"
             if gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null | grep -qx "SoundConnect_${version}_unsafe.zip"; then
-              echo "${tag} 已包含 ${version}, 跳过"
+              echo "${tag} 已包含 ${version}, 跳过, ${tag} already contains ${version}, skipping"
               echo "skip=true" >> "$GITHUB_OUTPUT"
             fi
           fi
@@ -57,7 +57,7 @@ jobs:
         run: |
           zip=$(ls -1 security/SoundConnect_*_unsafe.zip 2>/dev/null | head -1 || true)
           if [ -z "$zip" ]; then
-            echo "没有生成 SoundConnect_*_unsafe.zip"
+            echo "没有生成 SoundConnect_*_unsafe.zip, no SoundConnect_*_unsafe.zip was generated"
             exit 1
           fi
           zip=${zip#security/}
@@ -134,7 +134,7 @@ jobs:
           printf 'node.exe mdrproxy.js\npause' > run.cmd
           zip -rq MDR_Proxy.zip custom LICENSE mdr.js mdrdownload.js mdrdownload.json mdrproxy.js sony-crypto.js node.exe README.md run.cmd security/README.md security/info.update.sony.net.conf security/mdrproxy.sh security/network_security_config.xml
           if unzip -l MDR_Proxy.zip | grep -q '\.pem'; then
-            echo "MDR_Proxy.zip 里不应包含 pem"
+            echo "MDR_Proxy.zip 里不应包含 pem, MDR_Proxy.zip must not contain pem"
             exit 1
           fi
 
@@ -176,7 +176,7 @@ jobs:
             chmod 0755 "$stage/node" "$stage/run.sh" "$stage/security/mdrproxy.sh"
             tar -czf "MDR_Proxy-linux-${arch}.tar.gz" -C "$stage" .
             if tar -tzf "MDR_Proxy-linux-${arch}.tar.gz" | grep -q '\.pem'; then
-              echo "MDR_Proxy-linux-${arch}.tar.gz 里不应包含 pem"
+              echo "MDR_Proxy-linux-${arch}.tar.gz 里不应包含 pem, MDR_Proxy-linux-${arch}.tar.gz must not contain pem"
               exit 1
             fi
             tar -tvzf "MDR_Proxy-linux-${arch}.tar.gz" | grep -qE '^-rwx.* ./run\.sh$' || { echo "run.sh not executable in tarball"; exit 1; }
