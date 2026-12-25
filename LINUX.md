@@ -49,6 +49,8 @@ SIGTERM shuts both servers down.
 | Fedora | `curl jq wget openssl zip java-17-openjdk` (adjust version) |
 | Arch | `curl jq wget openssl zip jdk-openjdk` |
 
+Arch/CachyOS: `sudo pacman -S nodejs npm curl jq wget openssl zip jdk-openjdk` (CachyOS inherits Arch's packages; `run.sh` needs no display and works from any shell).
+
 ## Known limits
 
 - `des-ede3` / `aes-128-ecb` are legacy ciphers; verified on OpenSSL 3/4 with
