@@ -7,6 +7,83 @@ import { existsSync, readdir, readFile } from 'fs'
 import { createInterface } from 'readline'
 import { AESdecipher, AESencipher, DESdecipher, getHash } from './sony-crypto'
 
+type Language = 'zh' | 'en'
+type Selection = { language: Language; mode: string; fw?: Buffer }
+type LocalizedString = Record<Language, string>
+
+const uiText = {
+  stdinClosed: {
+    zh: 'stdin 在选择前关闭',
+    en: 'stdin closed before a selection was entered'
+  },
+  inputError: {
+    zh: 'stdin 读取错误',
+    en: 'stdin read error'
+  },
+  mainMenu: {
+    zh: `请选择功能:
+1. 强制更新固件
+2. 强制切换地区(并不是所有设备都支持)
+3. 强刷自定义固件(非常危险!非常危险!!非常危险!!!)`,
+    en: `Please select the function:
+1. Force update firmware
+2. Force switch region(not all devices support)
+3. Force flash custom firmware(very dangerous!very dangerous!!very dangerous!!!)`
+  },
+  regionMenu: {
+    zh: `请选择区域:
+0. 00(EN)
+1. 01(SPLC)
+2. 02(CN)
+3. 03(unknown)`,
+    en: `Please select the region:
+0. 00(EN)
+1. 01(SPLC)
+2. 02(CN)
+3. 03(unknown)`
+  },
+  noFirmware: {
+    zh: 'custom/ 中没有固件',
+    en: 'No firmware in custom/'
+  },
+  selectFirmware: {
+    zh: '请选择固件:',
+    en: 'Please select firmware:'
+  },
+  captured: {
+    zh: '已捕获到',
+    en: 'Captured'
+  },
+  proxyStarted: {
+    zh: '已启动代理服务, 端口: 8848',
+    en: 'Proxy service started, port: 8848'
+  },
+  fakeServerError: {
+    zh: '假服务器错误',
+    en: 'fake server error'
+  },
+  proxyServerError: {
+    zh: '代理服务器错误',
+    en: 'proxy server error'
+  },
+  shutdown: {
+    zh: '收到 {signal}, 关闭代理服务...',
+    en: 'Received {signal}, shutting down proxy service...'
+  },
+  dataReceiveError: {
+    zh: '数据接收错误',
+    en: 'Data receive error'
+  },
+  requestError: {
+    zh: '请求错误',
+    en: 'Request error'
+  }
+} satisfies Record<string, LocalizedString>
+
+function t(language: Language, key: keyof typeof uiText): string {
+  return uiText[key][language]
+}
+
 function requireCerts(): void {
   if (!existsSync(`${__dirname}/security/mdrproxy-key.pem`) || !existsSync(`${__dirname}/security/mdrproxy-cert.pem`)) {
     console.error('未找到证书文件: security/mdrproxy-key.pem / security/mdrproxy-cert.pem')
@@ -73,120 +150,106 @@ if (require.main === module) start()
  */
 async function start() {
   requireCerts()
-  const select0 = await choose0()
-  switch (select0) {
-    case '1':
-      startProxy('1')
-      break
-    case '2': {
-      const select02 = await choose02()
-      switch (select02) {
-        case '0':
-          startProxy('20')
-          break
-        case '1':
-          startProxy('21')
-          break
-        case '2':
-          startProxy('22')
-          break
-        case '3':
-          startProxy('23')
-          break
+  const selection = await selectMode()
+  await startProxy(selection.mode, selection.language, selection.fw)
+}
+
+async function selectMode(): Promise<Selection> {
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    crlfDelay: Infinity
+  })
+  const lines = rl[Symbol.asyncIterator]()
+  try {
+    const language = await chooseLanguage(lines)
+    const select0 = await choose0(lines, language)
+    switch (select0) {
+      case '1':
+        return { language, mode: '1' }
+      case '2': {
+        const select02 = await choose02(lines, language)
+        return { language, mode: `2${select02}` }
       }
-      break
+      case '3': {
+        const fw = await choose03(lines, language)
+        return { language, mode: '3', fw }
+      }
     }
-    case '3': {
-      const select03 = await choose03()
-      startProxy('3', select03)
-      break
-    }
+  } finally {
+    rl.close()
   }
+  throw new Error('Invalid menu selection')
 }
 /**
  * 简单的cli交互
  * Simple cli interaction
  * @returns {Promise<string>}
  */
-function choose(): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const rl = createInterface({
-      input: process.stdin,
-      output: process.stdout
-    })
-    let settled = false
-    rl.prompt()
-    rl.once('line', line => {
-      settled = true
-      rl.close()
-      resolve(line)
-    })
-    // Piped input (echo 1 | node mdrproxy.js) is fine; only EOF/close before
-    // a line is an error, otherwise the promise would hang forever.
-    rl.on('close', () => {
-      if (!settled) {
-        console.error('stdin closed before a selection was entered')
-        process.exit(1)
-      }
-    })
-    rl.on('error', err => {
-      if (!settled) {
-        settled = true
-        reject(err)
-      }
-    })
+async function choose(lines: AsyncIterableIterator<string>, language?: Language): Promise<string> {
+  process.stdout.write('> ')
+  const result = await lines.next().catch(error => {
+    console.error(language === undefined
+      ? `${t('zh', 'inputError')} / ${t('en', 'inputError')}`
+      : t(language, 'inputError'), error)
+    process.exit(1)
   })
-}
-async function choose0(): Promise<string> {
-  console.log(`请选择功能:
-1. 强制更新固件
-2. 强制切换地区(并不是所有设备都支持)
-3. 强刷自定义固件(非常危险!非常危险!!非常危险!!!)`)
-  console.log(`Please select the function:
-1. Force update firmware
-2. Force switch region(not all devices support)
-3. Force flash custom firmware(very dangerous!very dangerous!!very dangerous!!!)`)
-
-  const select = await choose()
-  if (['1', '2', '3'].includes(select)) return select
-  else return choose0()
-}
-async function choose02(): Promise<string> {
-  console.log(`请选择区域:
-0. 00(EN)
-1. 01(SPLC)
-2. 02(CN)
-3. 03(unknown)`)
-  console.log(`Please select the region:
-0. 00(EN)
-1. 01(SPLC)
-2. 02(CN)
-3. 03(unknown)`)
-  const select = await choose()
-  if (['0', '1', '2', '3'].includes(select)) return select
-  else return choose02()
-}
-async function choose03(): Promise<Buffer> {
-  const files = await FSreaddir(`${__dirname}/custom/`)
-  if (files.length === 0) {
-    console.error('custom/ 中没有固件, no firmware in custom/')
+  if (result.done) {
+    console.error(language === undefined
+      ? `${t('zh', 'stdinClosed')} / ${t('en', 'stdinClosed')}`
+      : t(language, 'stdinClosed'))
     process.exit(1)
   }
-  console.log('请选择固件, Please select firmware:')
-  files.forEach((name, id) => console.log(`${id + 1}. ${name}`))
-  const select = await choose()
-  const file = files[+select - 1]
-  if (file !== undefined) return await FSreadFile(`${__dirname}/custom/${file}`)
-  else return choose03()
+  return result.value
+}
+
+async function chooseLanguage(lines: AsyncIterableIterator<string>): Promise<Language> {
+  while (true) {
+    console.log(`请选择界面语言 / Select UI language:
+1. 中文 (Chinese)
+2. English (English)`)
+    const select = (await choose(lines)).trim().toLowerCase()
+    if (['1', 'zh', 'chinese', '中文'].includes(select)) return 'zh'
+    if (['2', 'en', 'english', '英文'].includes(select)) return 'en'
+  }
+}
+async function choose0(lines: AsyncIterableIterator<string>, language: Language): Promise<string> {
+  while (true) {
+    console.log(t(language, 'mainMenu'))
+    const select = (await choose(lines, language)).trim()
+    if (['1', '2', '3'].includes(select)) return select
+  }
+}
+async function choose02(lines: AsyncIterableIterator<string>, language: Language): Promise<string> {
+  while (true) {
+    console.log(t(language, 'regionMenu'))
+    const select = (await choose(lines, language)).trim()
+    if (['0', '1', '2', '3'].includes(select)) return select
+  }
+}
+async function choose03(lines: AsyncIterableIterator<string>, language: Language): Promise<Buffer> {
+  while (true) {
+    const files = await FSreaddir(`${__dirname}/custom/`)
+    if (files.length === 0) {
+      console.error(t(language, 'noFirmware'))
+      process.exit(1)
+    }
+    console.log(t(language, 'selectFirmware'))
+    files.forEach((name, id) => console.log(`${id + 1}. ${name}`))
+    const select = (await choose(lines, language)).trim()
+    const file = files[+select - 1]
+    if (file !== undefined) return await FSreadFile(`${__dirname}/custom/${file}`)
+  }
 }
 /**
  * 
  * https://github.com/wuchangming/https-mitm-proxy-handbook/
  * 
  * @param {string} mode
+ * @param {string} language
  * @param {Buffer} [fw]
  */
-async function startProxy(mode: string, fw?: Buffer) {
+async function startProxy(mode: string, language: Language, fw?: Buffer) {
   const ssl = {
     key: await FSreadFile(`${__dirname}/security/mdrproxy-key.pem`),
     cert: await FSreadFile(`${__dirname}/security/mdrproxy-cert.pem`)
@@ -194,7 +257,7 @@ async function startProxy(mode: string, fw?: Buffer) {
   const fakeServer = https.createServer(ssl)
     .on('request', async (cReq: http.IncomingMessage, cRes: http.ServerResponse) => {
       const u = new URL(`https://info.update.sony.net${cReq.url}`)
-      console.log('已捕获到, Captured', cReq.url)
+      console.log(t(language, 'captured'), cReq.url)
       // 拦截 info.xml
       // Intercept info.xml
       if (u.pathname.endsWith('info.xml')) {
@@ -208,7 +271,7 @@ async function startProxy(mode: string, fw?: Buffer) {
             // 切换区域
             // Switch region
             const newServiceID = mode === '1' ? serviceID : `${serviceID.slice(0, -1)}${mode[1]}`
-            const XML = await decryptedXML(categoryID, newServiceID)
+            const XML = await decryptedXML(categoryID, newServiceID, language)
             if (XML === undefined) nothing()
             else {
               // 替换升级检查条件, 实现强制升级
@@ -299,7 +362,7 @@ async function startProxy(mode: string, fw?: Buffer) {
       }).on('error', () => cSock.end())
       cSock.on('error', () => pSock.end())
     })
-    .listen(8848, '0.0.0.0', () => { console.log('已启动代理服务, 端口: 8848, Proxy service started, port: 8848') })
+    .listen(8848, '0.0.0.0', () => { console.log(t(language, 'proxyStarted')) })
 
   // Track sockets so SIGINT/SIGTERM can terminate promptly even with open
   // keep-alive / CONNECT tunnels (server.close() alone can hang).
@@ -310,14 +373,14 @@ async function startProxy(mode: string, fw?: Buffer) {
   }
   fakeServer.on('connection', track)
   proxyServer.on('connection', track)
-  fakeServer.on('error', err => { console.error('fake server error', err); process.exit(1) })
-  proxyServer.on('error', err => { console.error('proxy server error', err); process.exit(1) })
+  fakeServer.on('error', err => { console.error(t(language, 'fakeServerError'), err); process.exit(1) })
+  proxyServer.on('error', err => { console.error(t(language, 'proxyServerError'), err); process.exit(1) })
 
   let shuttingDown = false
   const shutdown = (signal: string) => {
     if (shuttingDown) return
     shuttingDown = true
-    console.log(`收到 ${signal}, 关闭代理服务..., Received ${signal}, shutting down proxy service...`)
+    console.log(t(language, 'shutdown').replace('{signal}', signal))
     for (const sock of sockets) sock.destroy()
     fakeServer.closeAllConnections?.()
     proxyServer.closeAllConnections?.()
@@ -336,9 +399,10 @@ async function startProxy(mode: string, fw?: Buffer) {
  *
  * @param {string} categoryID
  * @param {string} serviceID
+ * @param {string} language
  * @returns {(Promise<string | undefined>)}
  */
-function decryptedXML(categoryID: string, serviceID: string): Promise<string | undefined> {
+function decryptedXML(categoryID: string, serviceID: string, language: Language): Promise<string | undefined> {
   return new Promise(resolve => {
     https.get(`https://info.update.sony.net/${categoryID}/${serviceID}/info/info.xml`, {
       headers: {
@@ -436,11 +500,11 @@ function decryptedXML(categoryID: string, serviceID: string): Promise<string | u
             }
           })
           .on('error', e => {
-            console.error('数据接收错误, Data receive error', e)
+            console.error(t(language, 'dataReceiveError'), e)
             resolve(undefined)
           })
       }).on('error', e => {
-        console.error('请求错误, Request error', e)
+        console.error(t(language, 'requestError'), e)
         resolve(undefined)
       })
   })
